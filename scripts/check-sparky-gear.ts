@@ -17,6 +17,7 @@ import {
   GEAR_PRICES,
   STUDY_DAY_WATTS,
   OUTFIT_CHOICES,
+  STANDARD_OUTFIT,
   isFreePiece,
   type BuyResult,
 } from "@/lib/sparky-gear";
@@ -103,10 +104,15 @@ async function main() {
     r,
   );
 
-  for (const piece of ["vest:orange", "shield:off", "suit:none", "gloves:tan", "shirt:work", "hat:white", "glasses:none"]) {
+  for (const piece of [
+    "vest:orange", "shield:off", "suit:none", "gloves:tan", "shirt:work", "hat:white", "glasses:none", "watch:none",
+  ]) {
     check(`${piece} is free, never sold`, code(await buyGear(db, "u1", piece)) === "free_piece");
   }
-  for (const piece of ["vest:purple", "__proto__", "toString", "", "suit:navy ", "suit:hotwork", "glasses:gold"]) {
+  for (const piece of [
+    "vest:purple", "__proto__", "toString", "", "suit:navy ", "suit:hotwork", "glasses:gold", "watch:platinum", "watch:",
+    "vest:office", "shirt:dress",
+  ]) {
     check(`${JSON.stringify(piece)} is unknown`, code(await buyGear(db, "u1", piece)) === "unknown_piece");
   }
 
@@ -146,19 +152,22 @@ async function main() {
   check("buy amber safety glasses", r.ok && r.wattsSpent === 4_000 && r.wattsBalance === 3_500, r);
 
   const wanted = {
-    vest: "pink", hat: "navy", eyeShield: true, shirt: "tee-black", gloves: "red", glasses: "amber", suit: "black",
+    vest: "pink", hat: "navy", eyeShield: true, shirt: "tee-black", gloves: "red", glasses: "amber", watch: "gold",
+    suit: "black",
   };
   const saved = await saveOutfit(db, "u1", wanted);
   check(
     "saving puts back what isn't owned",
     JSON.stringify(saved) ===
       JSON.stringify({
-        vest: "orange", hat: "white", eyeShield: false, shirt: "work", gloves: "red", glasses: "amber", suit: "none",
+        vest: "orange", hat: "white", eyeShield: false, shirt: "work", gloves: "red", glasses: "amber", watch: "none",
+        suit: "none",
       }),
     saved,
   );
-  check("an outfit saved before the glasses reads as none",
-    (await saveOutfit(db, "u1", { vest: "orange", gloves: "red" })).glasses === "none");
+  const older = await saveOutfit(db, "u1", { vest: "orange", gloves: "red" });
+  check("an outfit saved before the glasses and the watch reads as none",
+    older.glasses === "none" && older.watch === "none", older);
   const gear = await getGear(db, "u1");
   check(
     "getGear: outfit, owned, balance, prices",
@@ -171,8 +180,64 @@ async function main() {
   check("the suit owner can wear it", (await saveOutfit(db, "u2", wanted)).suit === "black");
   check("but not a suit they don't own", (await saveOutfit(db, "u2", { ...wanted, suit: "tan" })).suit === "none");
 
-  // The price list: every piece that isn't standard has one; the suit costs
-  // the most, almost three months of study days.
+  // The office vests, dress shirts and watches.
+  await addUser("u5", 30_000, 30_000);
+  r = await buyGear(db, "u5", "watch:plastic");
+  check("buy the plastic watch", r.ok && r.wattsSpent === 3_000 && r.wattsBalance === 27_000, r);
+  r = await buyGear(db, "u5", "vest:office-navy");
+  check("buy the navy office vest", r.ok && r.wattsSpent === 15_000 && r.wattsBalance === 12_000, r);
+  r = await buyGear(db, "u5", "shirt:dress-white");
+  check("buy the white dress shirt", r.ok && r.wattsSpent === 12_000 && r.wattsBalance === 0, r);
+  const tx5 = (await client.execute("SELECT amount FROM watts_transactions WHERE user_id = 'u5' ORDER BY balance_after DESC"))
+    .rows.map((t) => Number(t.amount));
+  check("each one logged at its price", tx5.join() === "-3000,-15000,-12000", tx5);
+  r = await buyGear(db, "u5", "watch:silver");
+  check("the silver watch at 0 W: refused", code(r) === "not_enough_watts" && (await balance("u5")) === 0, r);
+  check(
+    "u5 owns the watch, the vest and the shirt",
+    (await getGear(db, "u5")).owned.join() === "shirt:dress-white,vest:office-navy,watch:plastic",
+  );
+
+  const office = { ...STANDARD_OUTFIT, vest: "office-navy", shirt: "dress-white", watch: "plastic" };
+  const dressed = await saveOutfit(db, "u5", office);
+  check("saving keeps a watch they own", JSON.stringify(dressed) === JSON.stringify(office), dressed);
+  check("but not one they don't own", (await saveOutfit(db, "u5", { ...office, watch: "silver" })).watch === "none");
+
+  // An outfit stored before watches: no watch key at all.
+  await client.execute({
+    sql: "UPDATE users SET sparky_outfit = ? WHERE id = 'u5'",
+    args: [JSON.stringify({
+      vest: "office-navy", hat: "white", eyeShield: false, shirt: "dress-white", gloves: "tan", glasses: "none", suit: "none",
+    })],
+  });
+  const stored = (await getGear(db, "u5")).outfit;
+  check("a stored outfit with no watch key reads as no watch",
+    stored?.watch === "none" && stored.vest === "office-navy" && stored.shirt === "dress-white", stored);
+
+  // The luxury watches need every Watt.
+  await addUser("u6", 499_999, 2_000_000);
+  r = await buyGear(db, "u6", "watch:gold");
+  check(
+    "the gold watch at 1 W short: refused, nothing taken, not owned",
+    !r.ok && r.code === "not_enough_watts" && r.price === 500_000 && (await balance("u6")) === 499_999 &&
+      (await getGear(db, "u6")).owned.length === 0,
+    r,
+  );
+  r = await buyGear(db, "u6", "watch:diamond");
+  check("the diamond watch at 499,999 W: refused",
+    !r.ok && r.code === "not_enough_watts" && r.price === 1_000_000 && (await balance("u6")) === 499_999, r);
+  await client.execute("UPDATE users SET watts_balance = watts_balance + 1 WHERE id = 'u6'");
+  r = await buyGear(db, "u6", "watch:gold");
+  check("exactly enough buys the gold watch", r.ok && r.wattsSpent === 500_000 && r.wattsBalance === 0, r);
+  await addUser("u7", 1_000_000, 1_000_000);
+  r = await buyGear(db, "u7", "watch:diamond");
+  check("exactly enough buys the diamond watch", r.ok && r.wattsSpent === 1_000_000 && r.wattsBalance === 0, r);
+  check("buying a luxury watch never lowers lifetime Watts",
+    (await lifetime("u6")) === 2_000_000 && (await lifetime("u7")) === 1_000_000);
+
+  // The price list: every piece that isn't standard has one; the suits cost
+  // the most of the clothes (almost three months of study days), the luxury
+  // watches more.
   const pieces = [
     ...Object.entries(OUTFIT_CHOICES).flatMap(([part, choices]) => choices.map((c) => `${part}:${c}`)),
     "shield:on",
@@ -183,10 +248,40 @@ async function main() {
     pieces.filter((p) => !GEAR_PRICES[p]),
   );
   const suits = ["suit:tan", "suit:navy", "suit:black"];
-  check("the three suits cost the most, all the same",
-    suits.every((p) => GEAR_PRICES[p] === Math.max(...Object.values(GEAR_PRICES))));
+  const clothes = Object.entries(GEAR_PRICES).filter(([p]) => !p.startsWith("watch:")).map(([, w]) => w);
+  check("the three suits cost the most of the clothes, all the same",
+    suits.every((p) => GEAR_PRICES[p] === Math.max(...clothes)));
   const days = GEAR_PRICES["suit:navy"] / STUDY_DAY_WATTS;
   check("the suit is almost three months of study days (80–90)", days > 80 && days < 90, days);
+
+  // The new pieces, at their prices, and the choices in the order sparkypass-ui 0.4.2 lists them
+  // (typed in here: a change in the art needs this list changed too).
+  const priced = (pieces: string[], watts: number) => pieces.every((p) => GEAR_PRICES[p] === watts);
+  check("dress shirts 12,000 W each", priced(["shirt:dress-blue", "shirt:dress-navy", "shirt:dress-white"], 12_000));
+  check("office vests 15,000 W each",
+    priced(["vest:office-navy", "vest:office-black", "vest:office-gray", "vest:office-tan"], 15_000));
+  check(
+    "watches: plastic 3,000, silver 25,000, gold 500,000, diamond 1,000,000",
+    GEAR_PRICES["watch:plastic"] === 3_000 && GEAR_PRICES["watch:silver"] === 25_000 &&
+      GEAR_PRICES["watch:gold"] === 500_000 && GEAR_PRICES["watch:diamond"] === 1_000_000,
+  );
+  check("the diamond watch costs the most of anything",
+    GEAR_PRICES["watch:diamond"] === Math.max(...Object.values(GEAR_PRICES)) &&
+      GEAR_PRICES["watch:gold"] > GEAR_PRICES["suit:navy"]);
+  const goldDays = GEAR_PRICES["watch:gold"] / STUDY_DAY_WATTS;
+  const diamondDays = GEAR_PRICES["watch:diamond"] / STUDY_DAY_WATTS;
+  check("the gold watch is about six months of study days (170–190)", goldDays > 170 && goldDays < 190, goldDays);
+  check("the diamond watch is about a year of study days (350–370)", diamondDays > 350 && diamondDays < 370, diamondDays);
+  check(
+    "the new vests, shirts and watches in the order the art lists them",
+    OUTFIT_CHOICES.vest.join() === "orange,green,black,yellow,pink,office-navy,office-black,office-gray,office-tan" &&
+      OUTFIT_CHOICES.shirt.join() ===
+        "work,flannel,denim,tee-white,tee-gray,tee-black,tee-pink,polo-navy,polo-black,polo-blue,polo-red," +
+          "dress-blue,dress-navy,dress-white" &&
+      OUTFIT_CHOICES.watch.join() === "none,plastic,silver,gold,diamond" &&
+      STANDARD_OUTFIT.watch === "none",
+    OUTFIT_CHOICES,
+  );
 
   console.log(`\nSparky's gear (server): ${passed} passed, ${failed} failed; the suit = ${days.toFixed(1)} study days`);
   process.exit(failed ? 1 : 0);
