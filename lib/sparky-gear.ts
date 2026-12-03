@@ -38,6 +38,11 @@ export const GEAR_PRICES: Readonly<Record<string, number>> = Object.freeze({
   "shirt:tee-gray": 5_000,
   "shirt:tee-black": 5_000,
   "shirt:tee-pink": 5_000,
+  // Polo shirts: about two and a half days.
+  "shirt:polo-navy": 7_000,
+  "shirt:polo-black": 7_000,
+  "shirt:polo-blue": 7_000,
+  "shirt:polo-red": 7_000,
   // Vests: about three days.
   "vest:green": 8_000,
   "vest:black": 8_000,
@@ -80,7 +85,7 @@ export const STANDARD_OUTFIT: Readonly<SparkyOutfit> = Object.freeze({
 export const OUTFIT_CHOICES: Readonly<Record<Exclude<keyof SparkyOutfit, "eyeShield">, readonly string[]>> = {
   vest: ["orange", "green", "black", "yellow", "pink"],
   hat: ["white", "navy"],
-  shirt: ["work", "flannel", "denim", "tee-white", "tee-gray", "tee-black", "tee-pink"],
+  shirt: ["work", "flannel", "denim", "tee-white", "tee-gray", "tee-black", "tee-pink", "polo-navy", "polo-black", "polo-blue", "polo-red"],
   gloves: ["tan", "gray", "black", "blue", "green", "red", "lime"],
   glasses: ["none", "clear", "smoke", "amber", "blue", "red"],
   suit: ["none", "tan", "navy", "black"],
