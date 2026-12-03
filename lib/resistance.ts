@@ -7,9 +7,12 @@
 //   - "missed_review" — flat per-user if any SRS rows are overdue
 //
 // Idempotency: writes lastPenaltyDate. A second call on the same day is a
-// no-op (matches the existing /api/resistance/check behavior).
+// no-op (matches the existing /api/resistance/check behavior). The day's claim
+// and the deduction are ONE statement (guarded on lastPenaltyDate, balance
+// taken in SQL), so two calls at once can't both charge, and a purchase or an
+// award landing at the same moment isn't overwritten by a stale balance.
 
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import crypto from "crypto";
 import { db, users, wattsTransactions, questionSrs } from "@/lib/db";
 import { RESISTANCE_PENALTIES } from "@/lib/watts";
@@ -115,18 +118,41 @@ export async function applyResistanceForUser(
     totalDeducted += RESISTANCE_PENALTIES.missed_review;
   }
 
-  const newBalance = Math.max(0, user.wattsBalance - totalDeducted);
+  // Claim today and take the penalty in one statement: only a caller that finds
+  // the day unclaimed changes anything, and the balance is never written from
+  // the read above.
+  const claimed = await db
+    .update(users)
+    .set({
+      lastPenaltyDate: now,
+      updatedAt: now,
+      ...(totalDeducted > 0 ? { wattsBalance: sql`MAX(0, ${users.wattsBalance} - ${totalDeducted})` } : {}),
+    })
+    .where(
+      and(
+        eq(users.id, userId),
+        or(isNull(users.lastPenaltyDate), lt(users.lastPenaltyDate, todayStart)),
+      ),
+    )
+    .returning({ wattsBalance: users.wattsBalance });
 
+  if (claimed.length === 0) {
+    // Another call claimed today first.
+    const [current] = await db
+      .select({ wattsBalance: users.wattsBalance })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    return {
+      applied: false,
+      penalties: [],
+      newBalance: current?.wattsBalance ?? user.wattsBalance,
+      alreadyCheckedToday: true,
+    };
+  }
+
+  const newBalance = claimed[0].wattsBalance;
   if (totalDeducted > 0) {
-    await db
-      .update(users)
-      .set({
-        wattsBalance: newBalance,
-        lastPenaltyDate: now,
-        updatedAt: now,
-      })
-      .where(eq(users.id, userId));
-
     for (const penalty of penalties) {
       await db.insert(wattsTransactions).values({
         id: crypto.randomUUID(),
@@ -139,13 +165,6 @@ export async function applyResistanceForUser(
         description: penalty.description,
       });
     }
-  } else {
-    // No penalty this round but mark as checked so the cron+dashboard don't
-    // re-evaluate today.
-    await db
-      .update(users)
-      .set({ lastPenaltyDate: now, updatedAt: now })
-      .where(eq(users.id, userId));
   }
 
   return {

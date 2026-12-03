@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { db, users, studySessions, wattsTransactions } from "@/lib/db";
-import { eq, and } from "drizzle-orm";
-import crypto from "crypto";
 import { getUserClassification, getClassificationTitle } from "@/lib/voltage";
-import { calculateWattsServerSide } from "@/lib/watts";
+import { completeReviewSession } from "@/lib/review-award";
 
+// POST { sessionId, questionsReviewed, questionsCorrect }: end a weak-spots
+// drill (opened with POST /api/sessions) and pay 120 W per correct answer, once.
+// lib/review-award.ts has the rules: no Watts for a session that doesn't exist,
+// counts within a real review deck, the balance moved in SQL.
 export async function POST(request: Request) {
   try {
     const session = await auth();
@@ -14,112 +15,41 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await request.json();
-    const { sessionId, questionsReviewed, questionsCorrect } = body;
-
-    // Server-side watts calculation — uses weak_spots_complete (120W per correct)
-    const wattsEarned = calculateWattsServerSide("weak_spots_complete", questionsCorrect ?? 0, questionsReviewed ?? 0);
-
+    const body = await request.json().catch(() => null);
+    const sessionId = body && typeof body.sessionId === "string" ? body.sessionId : "";
     if (!sessionId) {
-      return NextResponse.json(
-        { error: "Session ID required" },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "Session ID required" }, { status: 400 });
     }
 
-    // Idempotency: short-circuit on already-ended sessions. See companion
-    // comment in /api/review/complete.
-    const [existingSession] = await db
-      .select({ endedAt: studySessions.endedAt, wattsEarned: studySessions.wattsEarned })
-      .from(studySessions)
-      .where(
-        and(
-          eq(studySessions.id, sessionId),
-          eq(studySessions.userId, session.user.id),
-        ),
-      )
-      .limit(1);
-    if (existingSession?.endedAt) {
-      const [u] = await db
-        .select({ wattsBalance: users.wattsBalance })
-        .from(users)
-        .where(eq(users.id, session.user.id))
-        .limit(1);
+    const r = await completeReviewSession(
+      session.user.id,
+      sessionId,
+      "weak_spots_complete",
+      body.questionsReviewed,
+      body.questionsCorrect,
+    );
+    if (r.status === "session_not_found") {
+      return NextResponse.json({ error: "Session not found", code: "SESSION_NOT_FOUND" }, { status: 404 });
+    }
+
+    if (r.status === "already_ended") {
+      // A retry after a lost answer: what it paid the first time (same shape as before).
       return NextResponse.json({
         success: true,
         idempotent: true,
-        wattsEarned: existingSession.wattsEarned,
-        wattsBalance: u?.wattsBalance ?? 0,
+        wattsEarned: r.wattsEarned,
+        wattsBalance: r.wattsBalance,
       });
     }
-
-    // Get current user state
-    const [currentUser] = await db
-      .select({
-        wattsBalance: users.wattsBalance,
-        wattsLifetime: users.wattsLifetime,
-      })
-      .from(users)
-      .where(eq(users.id, session.user.id))
-      .limit(1);
-
-    const newBalance = (currentUser?.wattsBalance || 0) + wattsEarned;
-    const newLifetime = (currentUser?.wattsLifetime || 0) + wattsEarned;
-
-    // Update the session record
-    await db
-      .update(studySessions)
-      .set({
-        endedAt: new Date(),
-        wattsEarned,
-        questionsAnswered: questionsReviewed ?? null,
-        questionsCorrect: questionsCorrect ?? null,
-      })
-      .where(
-        and(
-          eq(studySessions.id, sessionId),
-          eq(studySessions.userId, session.user.id)
-        )
-      );
-
-    // Update user Watts
-    await db
-      .update(users)
-      .set({
-        wattsBalance: newBalance,
-        wattsLifetime: newLifetime,
-        xp: newLifetime,
-        updatedAt: new Date(),
-      })
-      .where(eq(users.id, session.user.id));
-
-    // Log transaction
-    await db.insert(wattsTransactions).values({
-      id: crypto.randomUUID(),
-      userId: session.user.id,
-      type: "weak_spots_complete",
-      amount: wattsEarned,
-      balanceAfter: newBalance,
-      voltageAtTime: 120,
-      ampsAtTime: questionsCorrect ?? 0,
-      description: `Weak spots session complete (${questionsReviewed || 0} questions)`,
-    });
-
-    const classification = getUserClassification(newLifetime).classification;
-    const classificationTitle = getClassificationTitle(newLifetime);
-
     return NextResponse.json({
       success: true,
-      wattsEarned,
-      wattsBalance: newBalance,
-      classification,
-      classificationTitle,
+      wattsEarned: r.wattsEarned,
+      wattsBalance: r.wattsBalance,
+      classification: getUserClassification(r.wattsLifetime).classification,
+      classificationTitle: getClassificationTitle(r.wattsLifetime),
     });
   } catch (error) {
     console.error("Error completing weak spots session:", error);
-    return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

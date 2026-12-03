@@ -4,6 +4,7 @@ import { db, users, studySessions } from "@/lib/db";
 import { eq, and } from "drizzle-orm";
 import crypto from "crypto";
 import { awardSession } from "@/lib/award-session";
+import { activityForSession } from "@/lib/watts";
 import { PORTA_JON_ACTIVITY_TYPE, portaJonCooldownRemaining, getPortaJonTitle } from "@/lib/porta-jon";
 
 // POST - Create a new study session.
@@ -159,6 +160,14 @@ export async function PATCH(request: Request) {
       });
     }
 
+    // Not (yet) on the server: the start never arrived, or it's still in flight.
+    // Say so instead of "+0 W": every app caller then queues the end in its
+    // offline outbox behind the queued start, and the sync pays it once the
+    // session exists (lib/award-session.ts).
+    if (!existingSession) {
+      return NextResponse.json({ error: "Session not found", code: "SESSION_NOT_FOUND" }, { status: 404 });
+    }
+
     // Porta Jon Challenge is gated to once every 2h. Reject early so a counted
     // attempt isn't consumed during cooldown (the client also gates this via
     // GET /api/porta-jon/state, so this is a server-side safety net).
@@ -183,15 +192,13 @@ export async function PATCH(request: Request) {
 
     // Award via the shared, idempotent path (same code the offline sync ingest
     // uses, so a session credits Watts exactly once across online + offline).
-    // Load-calculator sessions derive activityType from the STORED row, not the
-    // client, so a spoofed activityType can't dodge repeat decay.
+    // The STORED session type decides which activities it can be paid as
+    // (lib/watts.ts activityForSession): a load-calculator session is always
+    // load_calculator (repeat decay), and a quiz can't claim a higher rate.
     const award = await awardSession({
       userId: session.user.id,
       sessionId,
-      activityType:
-        existingSession?.sessionType === "load_calculator"
-          ? "load_calculator"
-          : activityType,
+      activityType: activityForSession(existingSession?.sessionType ?? "quiz", activityType),
       sessionType: existingSession?.sessionType ?? "quiz",
       categorySlug: existingSession?.categorySlug ?? null,
       questionsAnswered: questionsAnswered ?? 0,

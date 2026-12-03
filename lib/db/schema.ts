@@ -60,6 +60,15 @@ export const users = sqliteTable("users", {
   throneLastCompletedAt: integer("throne_last_completed_at", { mode: "timestamp" }),  // drives 2h cooldown + streak date
   scrollsDodged: integer("scrolls_dodged").notNull().default(0),  // lifetime challenges completed (anti-doomscroll tally + title)
   portaJonLongestStreak: integer("porta_jon_longest_streak").notNull().default(0),  // all-time best consecutive-correct streak (endless run, migration 0024)
+  // Daily earning limit (lib/watts.ts DAILY_WATTS_LIMIT, migration 0033): the UTC day
+  // ("2026-12-02") and the Watts earned from study on it, moved in the same guarded
+  // UPDATE that credits the balance (lib/award-session.ts, lib/review-award.ts).
+  wattsDay: text("watts_day"),
+  wattsDayEarned: integer("watts_day_earned").notNull().default(0),
+  // Bumped by every study award: the award's UPDATE only goes through if it is
+  // unchanged since the award read the user, so two awards at once can't both
+  // pay a streak bonus, pass the Porta Jon cooldown or go past the daily limit.
+  wattsAwardRev: integer("watts_award_rev").notNull().default(0),
   // Subscription fields
   trialEndsAt: integer("trial_ends_at", { mode: "timestamp" }),
   stripeCustomerId: text("stripe_customer_id").unique(),
