@@ -9,7 +9,7 @@
 // quiz_results, question_srs, circuit_breaker_state, friendships, power_up_purchases,
 // game_pack_purchases, game_mastery_state, watts_transactions, referrals,
 // refresh_tokens, push_tokens, linked_providers, sync_event_log, feedback,
-// verification_tokens, password_reset_tokens.
+// verification_tokens, password_reset_tokens, sparky_gear.
 //
 // What DOESN'T cascade and we should clean up explicitly: link_codes (the
 // email-anchored pre-auth linking codes — they reference user by email, not

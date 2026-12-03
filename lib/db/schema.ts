@@ -1,5 +1,5 @@
 // Database Schema for SparkyPass
-import { sqliteTable, text, integer, real, uniqueIndex, index } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, uniqueIndex, index, primaryKey } from "drizzle-orm/sqlite-core";
 
 // Auth provider enum values
 export const authProviderValues = ["google", "facebook", "apple", "email"] as const;
@@ -73,6 +73,7 @@ export const users = sqliteTable("users", {
   subscriptionSource: text("subscription_source", { enum: subscriptionSourceValues }),  // billing provider
   appleOriginalTxId: text("apple_original_tx_id").unique(),  // RevenueCat-mirrored Apple originalTransactionId
   notificationPrefs: text("notification_prefs").notNull().default("{}"),  // JSON-encoded prefs blob
+  sparkyOutfit: text("sparky_outfit"),  // JSON: what their Sparky wears (migration 0032); null = never set
   createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
 });
@@ -286,6 +287,17 @@ export const gameMasteryState = sqliteTable("game_mastery_state", {
 
 export type GameMasteryState = typeof gameMasteryState.$inferSelect;
 export type NewGameMasteryState = typeof gameMasteryState.$inferInsert;
+
+// Sparky's gear: the pieces of Sparky's outfit a user bought with Watts
+// (migration 0032). The standard outfit is free and has no rows.
+export const sparkyGear = sqliteTable("sparky_gear", {
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  piece: text("piece").notNull(),  // "vest:green", "suit:navy" (lib/sparky-gear.ts GEAR_PRICES)
+  wattsSpent: integer("watts_spent").notNull(),
+  boughtAt: integer("bought_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.userId, table.piece] }),
+}));
 
 // Watts transactions (audit log)
 export const wattsTransactions = sqliteTable("watts_transactions", {
