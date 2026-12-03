@@ -91,7 +91,111 @@ const SERVER_ACTIVITY_VOLTAGE: Record<string, number> = {
   formula_builder: 12,
   porta_jon: 100,             // break-time 3-question quiz; 3/3 also earns a Royal Flush bonus
   load_calculator: 240,
+  calc_trainer: 208,          // what it already got as an unlisted type (no pass/fail halving)
 };
+
+/**
+ * The most questions a real session of each activity can send, with room to
+ * spare. Counts above this are cut to it, so a made-up request can't create
+ * Watts by claiming thousands of answers. Real limits in the app (1.1.0 and
+ * 1.2.0): a quiz is at most 100 questions, the Daily 5, review decks at most 50
+ * (/api/review/due and /weak-spots), a Calc Trainer run 8 to 14 problems, the
+ * longest Load Calculator scenario 17 prompts, the biggest Index Trace deck 275
+ * cards, and Porta Jon runs until a miss (one pass of its pool is about 245).
+ */
+export const MAX_QUESTIONS_PER_SESSION: Readonly<Record<string, number>> = {
+  quiz_complete: 100,
+  daily_challenge: 10,
+  mock_exam_complete: 100,
+  review_complete: 50,
+  weak_spots_complete: 50,
+  circuit_breaker_clear: 10,
+  porta_jon: 300,
+  index_sniper: 400,
+  index_game: 400,
+  translation_engine: 400,
+  formula_builder: 400,
+  calc_trainer: 20,
+  load_calculator: 40,
+};
+const DEFAULT_MAX_QUESTIONS = 100;
+
+/**
+ * The most Watts a user can earn from study in one UTC day (sessions, the
+ * Daily, reviews, Porta Jon, streak bonuses). About 36 days of steady study
+ * (2,772 W a day): no real user comes near it, but a script that opens many
+ * sessions can't create Watts without end. Spending is not limited.
+ */
+export const DAILY_WATTS_LIMIT = 100_000;
+
+/** How far back an offline session's end time is believed (the phone sets it):
+ *  older ones count as played this long ago, and none in the future. */
+export const OFFLINE_PLAY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The UTC day of a moment, "2026-12-02". */
+export function utcDay(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+/** What an award can pay today under DAILY_WATTS_LIMIT, given what the user's
+ *  row says was earned (on `wattsDay`). */
+export function payableToday(
+  amount: number,
+  wattsDay: string | null | undefined,
+  wattsDayEarned: number | null | undefined,
+  now: Date,
+): { pay: number; day: string; earnedAfter: number } {
+  // Never back to an earlier day: an award whose clock is a moment behind one
+  // that already started the new day counts toward the new day.
+  const today = utcDay(now);
+  const day = wattsDay && wattsDay > today ? wattsDay : today;
+  const earned = wattsDay === day ? Math.max(0, wattsDayEarned ?? 0) : 0;
+  const pay = Math.max(0, Math.min(Math.max(0, Math.floor(amount)), DAILY_WATTS_LIMIT - earned));
+  return { pay, day, earnedAfter: earned + pay };
+}
+
+/** A session's answered and correct counts made safe: whole, not negative,
+ *  correct never above answered, and both within the activity's limit. */
+export function clampSessionCounts(
+  activityType: string,
+  questionsAnswered: unknown,
+  questionsCorrect: unknown,
+): { answered: number; correct: number } {
+  const cap = Object.prototype.hasOwnProperty.call(MAX_QUESTIONS_PER_SESSION, activityType)
+    ? MAX_QUESTIONS_PER_SESSION[activityType]
+    : DEFAULT_MAX_QUESTIONS;
+  const whole = (v: unknown) => {
+    const n = Math.floor(Number(v));
+    return Number.isFinite(n) && n > 0 ? n : Number(v) === Infinity ? cap : 0;
+  };
+  const answered = Math.min(cap, whole(questionsAnswered));
+  const correct = Math.min(answered, whole(questionsCorrect));
+  return { answered, correct };
+}
+
+/**
+ * Which activities each kind of session can be paid as (the stored
+ * session_type decides, not the request): the app opens Porta Jon, Index
+ * Trace and the Calc Trainer as "quiz" sessions, the Daily and the Load
+ * Calculator as their own. Anything else is paid as the session's first,
+ * standard activity, so a quiz can't claim the Daily's or a circuit
+ * breaker's higher rate.
+ */
+const SESSION_ACTIVITIES: Readonly<Record<string, readonly string[]>> = {
+  quiz: ["quiz_complete", "porta_jon", "index_sniper", "calc_trainer", "index_game", "translation_engine", "formula_builder"],
+  daily_challenge: ["daily_challenge"],
+  load_calculator: ["load_calculator"],
+  mock_exam: ["mock_exam_complete", "quiz_complete"],
+  flashcard: ["quiz_complete"],
+};
+
+export function activityForSession(sessionType: string | null | undefined, requested: unknown): string {
+  const allowed =
+    sessionType && Object.prototype.hasOwnProperty.call(SESSION_ACTIVITIES, sessionType)
+      ? SESSION_ACTIVITIES[sessionType]
+      : SESSION_ACTIVITIES.quiz;
+  return typeof requested === "string" && allowed.includes(requested) ? requested : allowed[0];
+}
 
 /**
  * Calculate watts earned server-side based on activity type and questions correct/answered.
@@ -103,11 +207,12 @@ export function calculateWattsServerSide(
   questionsCorrect: number,
   questionsAnswered: number
 ): number {
-  const safeCorrect = Math.max(0, Math.floor(questionsCorrect || 0));
-  const safeAnswered = Math.max(0, Math.floor(questionsAnswered || 0));
-
-  // Correct count can never exceed answered count
-  const clampedCorrect = Math.min(safeCorrect, safeAnswered);
+  // Whole, not negative, correct <= answered, and within the activity's limit.
+  const { answered: safeAnswered, correct: clampedCorrect } = clampSessionCounts(
+    activityType,
+    questionsAnswered,
+    questionsCorrect,
+  );
 
   if (clampedCorrect === 0 || safeAnswered === 0) {
     return 0;

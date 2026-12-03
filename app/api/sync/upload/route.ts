@@ -30,6 +30,7 @@ import {
   syncEventLog,
 } from "@/lib/db";
 import { awardSession } from "@/lib/award-session";
+import { activityForSession } from "@/lib/watts";
 
 type IngestEvent =
   | { type: "progress"; clientId: string; questionId: string; isCorrect: boolean; timeSpentSeconds?: number; answeredAt: string }
@@ -176,16 +177,12 @@ async function handleSessionEnd(
   // so an offline session credits Watts exactly once (closes the audit's
   // "offline session earns 0 Watts" hole). Streak is dated as-of `endedAt` (play
   // time); awardSession's atomic endedAt claim is the double-award guard.
-  // Load-calculator sessions derive activityType from the STORED row — even if
-  // the outbox payload omits or mis-states it — so repeat decay can't be dodged.
-  const activityType =
-    existing.sessionType === "load_calculator"
-      ? "load_calculator"
-      : typeof ev.activityType === "string" && ev.activityType.length > 0
-        ? ev.activityType
-        : existing.sessionType === "daily_challenge"
-          ? "daily_challenge"
-          : "quiz_complete";
+  // The STORED session type decides which activities it can be paid as (the
+  // same rule as PATCH /api/sessions, lib/watts.ts activityForSession): a
+  // load-calculator session is always load_calculator (repeat decay), a Daily
+  // is a Daily, and a quiz can't claim a higher rate. awardSession keeps the
+  // end time from being in the future.
+  const activityType = activityForSession(existing.sessionType, ev.activityType);
   await awardSession({
     userId,
     sessionId: ev.clientSessionId,
