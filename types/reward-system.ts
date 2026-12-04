@@ -48,6 +48,7 @@ export type WattsTransactionType =
   | "game_pack_purchase"
   | "game_continue"
   | "game_hint"
+  | "gear_purchase"  // Sparky's gear (lib/sparky-gear.ts)
   // Legacy (kept for old DB rows)
   | "correct_answer"
   | "session_complete"
