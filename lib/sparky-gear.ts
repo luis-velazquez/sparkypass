@@ -1,6 +1,8 @@
 // Sparky's gear: users dress their Sparky in the app (Profile → Sparky's gear)
 // and pay for each piece with Watts. The standard outfit (orange vest, white
 // hard hat, slate work shirt, tan gloves, no safety glasses, no watch) is free.
+// A hat is a hard hat, a ball cap or a knit beanie; the eye shield and the hat
+// light clip onto a hard hat (the app draws them only there).
 //
 // Spending takes from users.watts_balance only. users.watts_lifetime, and the
 // rank that comes from it, never go down.
@@ -35,6 +37,15 @@ export const GEAR_PRICES: Readonly<Record<string, number>> = Object.freeze({
   "glasses:amber": 4_000,
   "glasses:blue": 4_000,
   "glasses:red": 4_000,
+  // Ball caps and knit beanies: about two days.
+  "hat:cap-black": 5_000,
+  "hat:cap-navy": 5_000,
+  "hat:cap-red": 5_000,
+  "hat:cap-gray": 5_000,
+  "hat:beanie-black": 5_000,
+  "hat:beanie-gray": 5_000,
+  "hat:beanie-orange": 5_000,
+  "hat:beanie-navy": 5_000,
   // T-shirts: about two days.
   "shirt:tee-white": 5_000,
   "shirt:tee-gray": 5_000,
@@ -50,6 +61,8 @@ export const GEAR_PRICES: Readonly<Record<string, number>> = Object.freeze({
   "vest:black": 8_000,
   "vest:yellow": 8_000,
   "vest:pink": 8_000,
+  // The red hat light: about four days.
+  "light:red": 10_000,
   // Long-sleeved shirts: about four days.
   "shirt:flannel": 11_000,
   "shirt:denim": 11_000,
@@ -87,6 +100,8 @@ export interface SparkyOutfit {
   /** On the raised arm's wrist. A suit's rubber gauntlets cover it. */
   watch: string;
   suit: string;
+  /** A work light clipped to the front of the hard hat ("none": none). */
+  light: string;
 }
 
 export const STANDARD_OUTFIT: Readonly<SparkyOutfit> = Object.freeze({
@@ -98,18 +113,21 @@ export const STANDARD_OUTFIT: Readonly<SparkyOutfit> = Object.freeze({
   glasses: "none",
   watch: "none",
   suit: "none",
+  light: "none",
 });
 
 /** Every choice of each part, the standard one first. */
 export const OUTFIT_CHOICES: Readonly<Record<Exclude<keyof SparkyOutfit, "eyeShield">, readonly string[]>> = {
   vest: ["orange", "green", "black", "yellow", "pink", "office-navy", "office-black", "office-gray", "office-tan"],
-  hat: ["white", "navy"],
+  hat: ["white", "navy", "cap-black", "cap-navy", "cap-red", "cap-gray", "beanie-black", "beanie-gray", "beanie-orange",
+    "beanie-navy"],
   shirt: ["work", "flannel", "denim", "tee-white", "tee-gray", "tee-black", "tee-pink", "polo-navy", "polo-black", "polo-blue", "polo-red",
     "dress-blue", "dress-navy", "dress-white"],
   gloves: ["tan", "gray", "black", "blue", "green", "red", "lime"],
   glasses: ["none", "clear", "smoke", "amber", "blue", "red"],
   watch: ["none", "plastic", "silver", "gold", "diamond"],
   suit: ["none", "tan", "navy", "black"],
+  light: ["none", "red"],
 };
 
 /** The pieces an outfit is made of, standard ones included. */
@@ -118,6 +136,7 @@ export function outfitPieces(o: SparkyOutfit): string[] {
     `vest:${o.vest}`,
     `hat:${o.hat}`,
     `shield:${o.eyeShield ? "on" : "off"}`,
+    `light:${o.light}`,
     `shirt:${o.shirt}`,
     `gloves:${o.gloves}`,
     `glasses:${o.glasses}`,
@@ -148,6 +167,7 @@ export function normalizeOutfit(value: unknown): SparkyOutfit {
     glasses: pick("glasses"),
     watch: pick("watch"),
     suit: pick("suit"),
+    light: pick("light"),
   };
 }
 
@@ -164,6 +184,7 @@ export function wearableOutfit(o: SparkyOutfit, owned: Iterable<string>): Sparky
     glasses: ok(`glasses:${o.glasses}`) ? o.glasses : STANDARD_OUTFIT.glasses,
     watch: ok(`watch:${o.watch}`) ? o.watch : STANDARD_OUTFIT.watch,
     suit: ok(`suit:${o.suit}`) ? o.suit : STANDARD_OUTFIT.suit,
+    light: ok(`light:${o.light}`) ? o.light : STANDARD_OUTFIT.light,
   };
 }
 

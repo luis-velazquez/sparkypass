@@ -153,7 +153,7 @@ async function main() {
 
   const wanted = {
     vest: "pink", hat: "navy", eyeShield: true, shirt: "tee-black", gloves: "red", glasses: "amber", watch: "gold",
-    suit: "black",
+    suit: "black", light: "red",
   };
   const saved = await saveOutfit(db, "u1", wanted);
   check(
@@ -161,7 +161,7 @@ async function main() {
     JSON.stringify(saved) ===
       JSON.stringify({
         vest: "orange", hat: "white", eyeShield: false, shirt: "work", gloves: "red", glasses: "amber", watch: "none",
-        suit: "none",
+        suit: "none", light: "none",
       }),
     saved,
   );
@@ -213,6 +213,25 @@ async function main() {
   const stored = (await getGear(db, "u5")).outfit;
   check("a stored outfit with no watch key reads as no watch",
     stored?.watch === "none" && stored.vest === "office-navy" && stored.shirt === "dress-white", stored);
+
+  // Caps, beanies and the red hat light (Dec 3).
+  await addUser("u8", 20_000, 20_000);
+  r = await buyGear(db, "u8", "hat:cap-red");
+  check("buy the red cap", r.ok && r.wattsSpent === 5_000 && r.wattsBalance === 15_000, r);
+  r = await buyGear(db, "u8", "hat:beanie-orange");
+  check("buy the orange beanie", r.ok && r.wattsSpent === 5_000 && r.wattsBalance === 10_000, r);
+  r = await buyGear(db, "u8", "light:red");
+  check("buy the red hat light", r.ok && r.wattsSpent === 10_000 && r.wattsBalance === 0, r);
+  r = await buyGear(db, "u8", "light:none");
+  check("no light can't be bought (it's free)", !r.ok, r);
+  check("u8 owns the cap, the beanie and the light",
+    (await getGear(db, "u8")).owned.join() === "hat:beanie-orange,hat:cap-red,light:red");
+  const capped = await saveOutfit(db, "u8", { ...STANDARD_OUTFIT, hat: "cap-red", light: "red" });
+  check("saving keeps a cap and a light they own", capped.hat === "cap-red" && capped.light === "red", capped);
+  check("but not a cap they don't own", (await saveOutfit(db, "u8", { ...STANDARD_OUTFIT, hat: "cap-navy" })).hat === "white");
+  check("a light they don't own comes off", (await saveOutfit(db, "u1", { ...STANDARD_OUTFIT, light: "red" })).light === "none");
+  check("an unknown light reads as none", (await saveOutfit(db, "u8", { ...STANDARD_OUTFIT, light: "blue" })).light === "none");
+  check("an outfit saved before the light reads as none", stored?.light === "none", stored);
 
   // The luxury watches need every Watt.
   await addUser("u6", 499_999, 2_000_000);
@@ -282,6 +301,16 @@ async function main() {
       STANDARD_OUTFIT.watch === "none",
     OUTFIT_CHOICES,
   );
+  check(
+    "the hats and the light in the order sparkypass-ui 0.4.3 lists them",
+    OUTFIT_CHOICES.hat.join() ===
+      "white,navy,cap-black,cap-navy,cap-red,cap-gray,beanie-black,beanie-gray,beanie-orange,beanie-navy" &&
+      OUTFIT_CHOICES.light.join() === "none,red" && STANDARD_OUTFIT.light === "none" && STANDARD_OUTFIT.hat === "white",
+    OUTFIT_CHOICES,
+  );
+  check("caps and beanies 5,000 W each, the hat light 10,000 W",
+    priced(OUTFIT_CHOICES.hat.filter((h) => h.startsWith("cap-") || h.startsWith("beanie-")).map((h) => `hat:${h}`), 5_000) &&
+      GEAR_PRICES["light:red"] === 10_000);
 
   console.log(`\nSparky's gear (server): ${passed} passed, ${failed} failed; the suit = ${days.toFixed(1)} study days`);
   process.exit(failed ? 1 : 0);
